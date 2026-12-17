@@ -31,6 +31,12 @@ use crate::{
     },
 };
 
+/// Local chain context is stale. This must never drive invalidateblock.
+/// Kept as a source through wallet, producer and driver error wrappers.
+#[derive(Debug, Error)]
+#[error("chain state requires resynchronization")]
+pub struct ResyncRequired;
+
 #[derive(Debug, Diagnostic, Error)]
 #[error(transparent)]
 #[repr(transparent)]
@@ -43,6 +49,12 @@ pub struct InvalidBlockReason(Box<<task::error::ConnectBlock as Split>::Jfyi>);
 
 #[derive(Debug, Diagnostic, Error)]
 enum ConnectBlockErrorInner {
+    #[error("{reason}")]
+    StaleChainContext {
+        reason: RejectReason,
+        #[source]
+        source: ResyncRequired,
+    },
     #[error(transparent)]
     CommitWriteTxn(#[from] rwtxn::error::Commit),
     #[error(transparent)]
@@ -152,6 +164,45 @@ enum RejectReason {
         block_hash: BlockHash,
         parent: BlockHash,
     },
+    #[error("Block parent `{parent}` does not match tip `{tip}` at height {tip_height}")]
+    ParentNotTip {
+        parent: BlockHash,
+        tip: BlockHash,
+        tip_height: u32,
+    },
+}
+
+impl RejectReason {
+    /// Whether the block could not be judged from the current tip, as opposed
+    /// to being invalid.
+    fn is_stale_chain_context(&self) -> bool {
+        match self {
+            Self::MissingParentHeight { .. } | Self::ParentNotTip { .. } => true,
+            Self::ConnectBlock(_) => false,
+        }
+    }
+}
+
+/// Separate the reasons to reject a block from fatal errors. A parent that is
+/// not the tip is fatal to a sync, but here the mode decides what it means.
+fn split_reject_reason<T>(
+    res: Result<T, task::error::ConnectBlock>,
+) -> Result<Result<T, RejectReason>, ConnectBlockError> {
+    match res {
+        Err(task::error::ConnectBlock::Partial(
+            task::error::PartialConnectBlock::BlockParent {
+                parent,
+                tip,
+                tip_height,
+                source: ResyncRequired,
+            },
+        )) => Ok(Err(RejectReason::ParentNotTip {
+            parent,
+            tip,
+            tip_height,
+        })),
+        res => Ok(res.into_nested()?.map_err(RejectReason::ConnectBlock)),
+    }
 }
 
 /// Used to specify commit/dry-run modes
@@ -230,10 +281,7 @@ where
     }
     let mut child_rwtxn = validator.dbs.nested_write_txn(&mut parent_rwtxn)?;
     let handler = BlockHandler::new(&validator.dbs, validator.network, validator.network_params);
-    match handler
-        .connect_block(&mut child_rwtxn, block)
-        .into_nested()?
-    {
+    match split_reject_reason(handler.connect_block(&mut child_rwtxn, block))? {
         Ok(event) => {
             let remove_mempool_txs = validator
                 .dbs
@@ -245,9 +293,9 @@ where
             let accepted = mode.finish_child(child_rwtxn, event, remove_mempool_txs)?;
             Mode::finish_parent(validator, parent_rwtxn, accepted)
         }
-        Err(jfyi) => {
+        Err(reject_reason) => {
             child_rwtxn.abort();
-            Mode::reject(parent_rwtxn, RejectReason::ConnectBlock(jfyi))
+            Mode::reject(parent_rwtxn, reject_reason)
         }
     }
 }
@@ -295,6 +343,13 @@ impl<'validator> ConnectBlockMode<'validator> for ConnectBlockCommit {
         header_rwtxn: RwTxn<'_>,
         reason: RejectReason,
     ) -> Result<Self::Output, ConnectBlockError> {
+        if reason.is_stale_chain_context() {
+            return Err(ConnectBlockErrorInner::StaleChainContext {
+                reason,
+                source: ResyncRequired,
+            }
+            .into());
+        }
         tracing::info!("rejecting block: {:#}", ErrorChain::new(&reason));
         header_rwtxn.commit()?;
         Ok(ConnectBlockAction::Reject)
@@ -618,20 +673,18 @@ where
     }
     let mut child_rwtxn = validator.dbs.nested_write_txn(&mut parent_rwtxn)?;
     let handler = BlockHandler::new(&validator.dbs, validator.network, validator.network_params);
-    match handler
+    let connect_res = handler
         .partial_connect_block(&mut child_rwtxn, block)
-        .map_err(task::error::ConnectBlock::from)
-        .into_nested()?
-    {
+        .map_err(task::error::ConnectBlock::from);
+    match split_reject_reason(connect_res)? {
         Ok(partially_connected_block_info) => {
             let res = f(&child_rwtxn, partially_connected_block_info);
             child_rwtxn.abort();
             parent_rwtxn.abort();
             Ok(Ok(res))
         }
-        Err(jfyi) => {
+        Err(reject_reason) => {
             child_rwtxn.abort();
-            let reject_reason = RejectReason::ConnectBlock(jfyi);
             tracing::warn!("rejecting block: {:#}", ErrorChain::new(&reject_reason));
             parent_rwtxn.abort();
             Ok(Err(reject_reason))
@@ -798,13 +851,6 @@ mod tests {
             )
         }
 
-        fn orphan_block() -> Block {
-            build_test_block(
-                BlockHash::from_byte_array([0x22; 32]),
-                TestBlockParts::default(),
-            )
-        }
-
         fn tip(validator: &Validator) -> Result<Option<BlockHash>> {
             let rotxn = validator.dbs.read_txn().into_diagnostic()?;
             validator
@@ -921,28 +967,6 @@ mod tests {
                 !has_header(&validator, &block)?,
                 "a dry run must not keep the header"
             );
-            assert!(no_event(&mut events));
-            Ok(())
-        }
-
-        #[test]
-        fn orphan_is_rejected_in_both_modes_without_writes() -> Result<()> {
-            let dir = temp_dir::TempDir::new().into_diagnostic()?;
-            let validator = validator(&dir)?;
-            let mut events = validator.events_tx.subscribe();
-            let block = orphan_block();
-
-            let action = ConnectBlockCommit.connect_block(&validator, &block)?;
-            assert!(matches!(action, ConnectBlockAction::Reject));
-            let dry_run =
-                ConnectBlockDryRun(|_: &RoTxn<'_>| ()).connect_block(&validator, &block)?;
-            assert!(matches!(
-                dry_run,
-                Err(super::super::RejectReason::MissingParentHeight { .. })
-            ));
-
-            assert_eq!(tip(&validator)?, None);
-            assert!(!has_header(&validator, &block)?);
             assert!(no_event(&mut events));
             Ok(())
         }

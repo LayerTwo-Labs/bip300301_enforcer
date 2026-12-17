@@ -1303,9 +1303,10 @@ impl BlockHandler<'_> {
                 tracing::error!(
                     chain_tip = %tip,
                     incoming_block_parent = %parent,
-                    "ensure prent: chain tip is not parent of incoming block"
+                    "ensure parent: chain tip is not parent of incoming block"
                 );
                 Err(error::PartialConnectBlock::BlockParent {
+                    source: crate::validator::cusf_enforcer::ResyncRequired,
                     parent,
                     tip,
                     tip_height,
@@ -1629,6 +1630,7 @@ impl BlockHandler<'_> {
             && tip_hash != block_hash
         {
             return Err(error::DisconnectBlock::TipHash {
+                source: crate::validator::cusf_enforcer::ResyncRequired,
                 block_hash,
                 tip_hash,
             });
