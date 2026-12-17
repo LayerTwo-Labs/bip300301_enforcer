@@ -31,9 +31,9 @@ buffa-descriptor = { version = "0.9", features = ["reflect"] }
 buffa-types = { version = "0.9", features = ["json"] }
 byteorder = "1.5.0"
 clap = { version = "4.5.60", default-features = false }
-connectrpc = "0.9"
-connectrpc-health = "0.9"
-connectrpc-reflection = "0.9"
+connectrpc = "0.10"
+connectrpc-health = "0.10"
+connectrpc-reflection = "0.10"
 dotenvy = "0.15.7"
 either = "1.16.0"
 error-fatality = "0.1.2"

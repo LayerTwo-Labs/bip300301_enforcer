@@ -352,7 +352,7 @@ pub const CRYPTO_SERVICE_SECP256K1_VERIFY_SPEC: ::connectrpc::Spec = ::connectrp
 /// [`PreEncoded`](::connectrpc::PreEncoded) — see its `# Streaming
 /// example` doc.
 #[allow(clippy::type_complexity)]
-pub trait CryptoService: Send + Sync + 'static {
+pub trait CryptoService: ::std::marker::Send + ::std::marker::Sync + 'static {
     /// Handle the HmacSha512 RPC.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -373,9 +373,9 @@ pub trait CryptoService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::generated::buffa::cusf::crypto::v1::HmacSha512Response,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
     /// Handle the Ripemd160 RPC.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -396,9 +396,9 @@ pub trait CryptoService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::generated::buffa::cusf::crypto::v1::Ripemd160Response,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
     /// Handle the Secp256k1SecretKeyToPublicKey RPC.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -419,9 +419,9 @@ pub trait CryptoService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SecretKeyToPublicKeyResponse,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
     /// Handle the Secp256k1Sign RPC.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -442,9 +442,9 @@ pub trait CryptoService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SignResponse,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
     /// Handle the Secp256k1Verify RPC.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -465,9 +465,9 @@ pub trait CryptoService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1VerifyResponse,
-            > + Send + use<'a, Self>,
+            > + ::std::marker::Send + use<'a, Self>,
         >,
-    > + Send;
+    > + ::std::marker::Send;
 }
 /// Extension trait for registering a service implementation with a Router.
 ///
@@ -684,7 +684,7 @@ impl<T: CryptoService> CryptoServiceServer<T> {
         Self { inner }
     }
 }
-impl<T> Clone for CryptoServiceServer<T> {
+impl<T> ::std::clone::Clone for CryptoServiceServer<T> {
     fn clone(&self) -> Self {
         Self {
             inner: ::std::sync::Arc::clone(&self.inner),
@@ -696,23 +696,23 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
     fn lookup(
         &self,
         path: &str,
-    ) -> Option<::connectrpc::dispatcher::codegen::MethodDescriptor> {
+    ) -> ::std::option::Option<::connectrpc::dispatcher::codegen::MethodDescriptor> {
         let method = path.strip_prefix("cusf.crypto.v1.CryptoService/")?;
         match method {
             "HmacSha512" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(CRYPTO_SERVICE_HMAC_SHA512_SPEC),
                 )
             }
             "Ripemd160" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(CRYPTO_SERVICE_RIPEMD160_SPEC),
                 )
             }
             "Secp256k1SecretKeyToPublicKey" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(
                             CRYPTO_SERVICE_SECP256K1_SECRET_KEY_TO_PUBLIC_KEY_SPEC,
@@ -720,18 +720,18 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
                 )
             }
             "Secp256k1Sign" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(CRYPTO_SERVICE_SECP256K1_SIGN_SPEC),
                 )
             }
             "Secp256k1Verify" => {
-                Some(
+                ::std::option::Option::Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(CRYPTO_SERVICE_SECP256K1_VERIFY_SPEC),
                 )
             }
-            _ => None,
+            _ => ::std::option::Option::None,
         }
     }
     fn call_unary(
@@ -741,14 +741,15 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
         request: ::connectrpc::Payload,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("cusf.crypto.v1.CryptoService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("cusf.crypto.v1.CryptoService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &request, &format);
         match method {
             "HmacSha512" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         crate::proto::generated::buffa::cusf::crypto::v1::HmacSha512Request,
                     >(request.encoded()?, format)?;
@@ -770,7 +771,7 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
             }
             "Ripemd160" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         crate::proto::generated::buffa::cusf::crypto::v1::Ripemd160Request,
                     >(request.encoded()?, format)?;
@@ -792,7 +793,7 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
             }
             "Secp256k1SecretKeyToPublicKey" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SecretKeyToPublicKeyRequest,
                     >(request.encoded()?, format)?;
@@ -814,7 +815,7 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
             }
             "Secp256k1Sign" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SignRequest,
                     >(request.encoded()?, format)?;
@@ -836,7 +837,7 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
             }
             "Secp256k1Verify" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
+                ::std::boxed::Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
                         crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1VerifyRequest,
                     >(request.encoded()?, format)?;
@@ -866,7 +867,8 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
         request: ::buffa::bytes::Bytes,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("cusf.crypto.v1.CryptoService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("cusf.crypto.v1.CryptoService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &request, &format);
@@ -881,7 +883,8 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("cusf.crypto.v1.CryptoService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("cusf.crypto.v1.CryptoService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -896,7 +899,8 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("cusf.crypto.v1.CryptoService/") else {
+        let ::std::option::Option::Some(method) = path
+            .strip_prefix("cusf.crypto.v1.CryptoService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -907,10 +911,14 @@ impl<T: CryptoService> ::connectrpc::Dispatcher for CryptoServiceServer<T> {
 }
 /// Client for this service.
 ///
-/// Generic over `T: ClientTransport`. For **gRPC** (HTTP/2), use
-/// `Http2Connection` — it has honest `poll_ready` and composes with
-/// `tower::balance` for multi-connection load balancing. For **Connect
-/// over HTTP/1.1** (or unknown protocol), use `HttpClient`.
+/// Generic over `T: ClientTransport` whose response body error type
+/// converts into `Box<dyn std::error::Error + Send + Sync>` (both built-in
+/// transports qualify; a function generic over this client must repeat that
+/// bound as `<T::ResponseBody as connectrpc::http_body::Body>::Error:
+/// Into<Box<dyn std::error::Error + Send + Sync>>`). For
+/// **gRPC** (HTTP/2), use `Http2Connection` — it has honest `poll_ready`
+/// and composes with `tower::balance` for multi-connection load balancing.
+/// For **Connect over HTTP/1.1** (or unknown protocol), use `HttpClient`.
 ///
 /// # Example (gRPC / HTTP/2)
 ///
@@ -970,7 +978,11 @@ pub struct CryptoServiceClient<T> {
 impl<T> CryptoServiceClient<T>
 where
     T: ::connectrpc::client::ClientTransport,
-    <T::ResponseBody as ::connectrpc::http_body::Body>::Error: ::std::fmt::Display,
+    <T::ResponseBody as ::connectrpc::http_body::Body>::Error: ::std::convert::Into<
+        ::std::boxed::Box<
+            dyn ::std::error::Error + ::std::marker::Send + ::std::marker::Sync,
+        >,
+    >,
 {
     /// Create a new client with the given transport and configuration.
     pub fn new(transport: T, config: ::connectrpc::client::ClientConfig) -> Self {
@@ -988,7 +1000,7 @@ where
     pub async fn hmac_sha512(
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::HmacSha512Request,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::HmacSha512ResponseView<
@@ -1009,7 +1021,7 @@ where
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::HmacSha512Request,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::HmacSha512ResponseView<
@@ -1033,7 +1045,7 @@ where
     pub async fn ripemd160(
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Ripemd160Request,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Ripemd160ResponseView<
@@ -1054,7 +1066,7 @@ where
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Ripemd160Request,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Ripemd160ResponseView<
@@ -1078,7 +1090,7 @@ where
     pub async fn secp256k1_secret_key_to_public_key(
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SecretKeyToPublicKeyRequest,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1SecretKeyToPublicKeyResponseView<
@@ -1099,7 +1111,7 @@ where
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SecretKeyToPublicKeyRequest,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1SecretKeyToPublicKeyResponseView<
@@ -1123,7 +1135,7 @@ where
     pub async fn secp256k1_sign(
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SignRequest,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1SignResponseView<
@@ -1144,7 +1156,7 @@ where
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1SignRequest,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1SignResponseView<
@@ -1168,7 +1180,7 @@ where
     pub async fn secp256k1_verify(
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1VerifyRequest,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1VerifyResponseView<
@@ -1189,7 +1201,7 @@ where
         &self,
         request: crate::proto::generated::buffa::cusf::crypto::v1::Secp256k1VerifyRequest,
         options: ::connectrpc::client::CallOptions,
-    ) -> Result<
+    ) -> ::std::result::Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
                 crate::proto::generated::buffa::cusf::crypto::v1::__buffa::view::Secp256k1VerifyResponseView<
