@@ -35,6 +35,9 @@ service WalletService {
   rpc CreateBmmCriticalDataTransaction(CreateBmmCriticalDataTransactionRequest) returns (CreateBmmCriticalDataTransactionResponse);
   rpc CreateDepositTransaction(CreateDepositTransactionRequest) returns (CreateDepositTransactionResponse);
   rpc CreateNewAddress(CreateNewAddressRequest) returns (CreateNewAddressResponse);
+
+  // Only one CreateWallet or UnlockWallet call runs at a time: calling either
+  // while one is in progress fails with ABORTED rather than queueing.
   rpc CreateWallet(CreateWalletRequest) returns (CreateWalletResponse);
 
   // Rescan the whole chain for wallet transactions, from index 0 of every
@@ -60,6 +63,9 @@ service WalletService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   rpc SendTransaction(SendTransactionRequest) returns (SendTransactionResponse);
+
+  // Fails with ABORTED while another CreateWallet or UnlockWallet call is in
+  // progress, as CreateWallet does.
   rpc UnlockWallet(UnlockWalletRequest) returns (UnlockWalletResponse) {
     option idempotency_level = IDEMPOTENT;
   }

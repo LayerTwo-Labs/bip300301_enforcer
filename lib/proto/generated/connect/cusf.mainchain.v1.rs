@@ -6295,7 +6295,8 @@ pub trait WalletService: ::std::marker::Send + ::std::marker::Sync + 'static {
             > + ::std::marker::Send + use<'a, Self>,
         >,
     > + ::std::marker::Send;
-    /// Handle the CreateWallet RPC.
+    /// Only one CreateWallet or UnlockWallet call runs at a time: calling either
+    /// while one is in progress fails with ABORTED rather than queueing.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
@@ -6484,7 +6485,8 @@ pub trait WalletService: ::std::marker::Send + ::std::marker::Sync + 'static {
             > + ::std::marker::Send + use<'a, Self>,
         >,
     > + ::std::marker::Send;
-    /// Handle the UnlockWallet RPC.
+    /// Fails with ABORTED while another CreateWallet or UnlockWallet call is in
+    /// progress, as CreateWallet does.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
