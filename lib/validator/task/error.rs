@@ -362,11 +362,13 @@ pub(in crate::validator) mod partial_connect_block {
     )]
     pub(in crate::validator) enum Error {
         #[error("Block parent `{parent}` does not match tip `{tip}` at height {tip_height}")]
-        #[fatal(false)]
+        #[fatal(true)]
         BlockParent {
             parent: bitcoin::BlockHash,
             tip: bitcoin::BlockHash,
             tip_height: u32,
+            #[source]
+            source: crate::validator::cusf_enforcer::ResyncRequired,
         },
         #[error(transparent)]
         #[fatal(false)]
@@ -490,6 +492,8 @@ pub(in crate::validator) enum DisconnectBlock {
     GetHeaderInfo(#[from] dbs::block_hash_dbs_error::GetHeaderInfo),
     #[error("Block hash `{block_hash}` does not match tip `{tip_hash}`")]
     TipHash {
+        #[source]
+        source: crate::validator::cusf_enforcer::ResyncRequired,
         block_hash: bitcoin::BlockHash,
         tip_hash: bitcoin::BlockHash,
     },

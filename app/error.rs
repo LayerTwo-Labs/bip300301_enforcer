@@ -93,6 +93,9 @@ where
     /// persists still exits once the re-sync budget in `run_with_resync` is
     /// spent.
     pub fn is_resyncable(&self) -> bool {
+        if requires_chain_resync(self) {
+            return true;
+        }
         let (Self::SyncTask(inner) | Self::InitialSync(inner)) = self else {
             return false;
         };
@@ -145,12 +148,20 @@ fn chain_has_transport_error(err: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
+fn requires_chain_resync(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |err| err.source())
+        .any(|err| err.is::<bip300301_enforcer_lib::validator::cusf_enforcer::ResyncRequired>())
+}
+
 /// Whether a fresh sync can clear this. The no-mempool counterpart of
 /// [`MempoolTask::is_resyncable`].
 pub fn enforcer_task_is_resyncable<Enforcer>(err: &TaskError<Enforcer>) -> bool
 where
-    Enforcer: CusfEnforcer,
+    Enforcer: CusfEnforcer + 'static,
 {
+    if requires_chain_resync(err) {
+        return true;
+    }
     match err {
         TaskError::ZmqSequence(_) | TaskError::InitialSync(InitialSyncError::SequenceStream(_)) => {
             true
