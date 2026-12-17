@@ -72,6 +72,19 @@ impl BlockCache {
     }
 }
 
+/// Cache a block that is not the next expected one. One we cannot trust is
+/// left out rather than failing the sync: it may never be needed, and if it
+/// is, the cache miss hands it to the JSON-RPC sync.
+fn cache_block(block_cache: &mut BlockCache, block: &parse_block_files::ParsedBlock) {
+    match block.checked_block() {
+        Ok(full_block) => block_cache.insert(full_block.block_hash(), full_block),
+        Err(err) => tracing::warn!(
+            "not caching block from file at byte offset {}: {err:#}",
+            block.offset
+        ),
+    }
+}
+
 /// Configuration constants for block file parsing with caching
 const MAX_BLOCK_CACHE_SIZE: usize = 5000;
 const MAX_ITERATIONS_WITHOUT_MATCH: usize = 5000;
@@ -306,11 +319,7 @@ fn sync_from_directory_inner(
             if block.header.block_hash() != first_missing_block {
                 // Cache this block as it might be needed later - it could be one of children of
                 // the block we're looking for
-                let full_block = Block {
-                    header: block.header,
-                    txdata: block.parse_tx_data()?,
-                };
-                block_cache.insert(block.header.block_hash(), full_block);
+                cache_block(&mut block_cache, &block);
 
                 tracing::debug!(
                     "Expected block `{}` but got `{}` from file at byte offset {}, caching and continuing",
@@ -350,10 +359,7 @@ fn sync_from_directory_inner(
             iterations_without_match = 0;
 
             // Process the expected block
-            pending_blocks.push(Block {
-                header: block.header,
-                txdata: block.parse_tx_data()?,
-            });
+            pending_blocks.push(block.checked_block()?);
             missing_blocks.pop();
 
             // Check if we should process the current batch
@@ -382,12 +388,7 @@ fn sync_from_directory_inner(
             }
         } else {
             // Block doesn't match expected - cache it
-            let full_block = Block {
-                header: block.header,
-                txdata: block.parse_tx_data()?,
-            };
-
-            block_cache.insert(current_block_hash, full_block);
+            cache_block(&mut block_cache, &block);
             iterations_without_match += 1;
 
             // Check abort conditions

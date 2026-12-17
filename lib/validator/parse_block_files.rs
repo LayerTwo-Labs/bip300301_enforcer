@@ -17,7 +17,7 @@ use std::{
 };
 
 use bitcoin::{
-    BlockHash, CompactTarget, Network, Transaction, block::Header, consensus::Decodable,
+    Block, BlockHash, CompactTarget, Network, Transaction, block::Header, consensus::Decodable,
     hashes::Hash,
 };
 use miette::Diagnostic;
@@ -66,6 +66,9 @@ pub enum ParseBlockFileError {
     #[error("Block size too small: {size} bytes, minimum is the 80 byte header")]
     BlockSizeTooSmall { size: u32 },
 
+    #[error("Block body does not match the commitments in its header and coinbase: {0}")]
+    InvalidCommitments(BlockHash),
+
     #[error("Failed to decode TX data")]
     TxDataDecode(#[source] bitcoin::consensus::encode::Error),
 
@@ -94,10 +97,50 @@ pub struct ParsedBlock {
 }
 
 impl ParsedBlock {
+    /// Decode the block, rejecting a body that does not match its merkle root
+    /// or witness commitment. Core only writes blocks that pass both checks,
+    /// so a mismatch means the bytes we read are not the bytes Core wrote,
+    /// e.g. corrupted on disk or read while Core was still writing them.
+    pub fn checked_block(&self) -> Result<Block, ParseBlockFileError> {
+        let block = Block {
+            header: self.header,
+            txdata: self.parse_tx_data()?,
+        };
+        if !block.check_merkle_root()
+            || !block.check_witness_commitment()
+            || is_missing_witness_reserved_value(&block)
+        {
+            return Err(ParseBlockFileError::InvalidCommitments(block.block_hash()));
+        }
+        Ok(block)
+    }
+
     pub fn parse_tx_data(&self) -> Result<Vec<Transaction>, ParseBlockFileError> {
         Vec::<Transaction>::consensus_decode(&mut self.raw_tx_data.as_slice())
             .map_err(ParseBlockFileError::TxDataDecode)
     }
+}
+
+/// `check_witness_commitment` accepts a block whose witnesses are all empty,
+/// which is also what a block stripped of its witness data looks like. Core
+/// rejects a commitment without the coinbase's witness reserved value, so
+/// treat that as a mismatch too. Core only enforces this once segwit is
+/// active, which on every network is below BIP300 activation, and file sync
+/// never reads blocks below that.
+fn is_missing_witness_reserved_value(block: &Block) -> bool {
+    const MAGIC: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+    let Some(coinbase) = block.txdata.first() else {
+        return false;
+    };
+    let has_commitment = coinbase.output.iter().any(|out| {
+        let script = out.script_pubkey.as_bytes();
+        script.len() >= 38 && script.starts_with(&MAGIC)
+    });
+    has_commitment
+        && coinbase
+            .input
+            .first()
+            .is_none_or(|input| input.witness.is_empty())
 }
 
 // An XOR reader can read bytes from an underlying reader, and

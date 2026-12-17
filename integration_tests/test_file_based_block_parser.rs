@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use bip300301_enforcer_lib::proto::mainchain_service::ValidatorServiceClient;
 use connectrpc::client::{ClientConfig, HttpClient};
@@ -14,6 +14,61 @@ use crate::{
 };
 
 pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()> {
+    sync_from_block_files(setup, None).await
+}
+
+/// Corrupt one block in a copy of the blocks dir that only the enforcer reads.
+/// The corrupt block still decodes, so only a commitment check catches it. The
+/// enforcer must fall back to RPC, where bitcoind serves its intact copy.
+pub async fn test_file_based_block_parser_corrupt_block(setup: PreSetup) -> anyhow::Result<()> {
+    sync_from_block_files(setup, Some(50)).await
+}
+
+fn copy_blocks_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_blocks_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Flip the last byte of `raw_block` where it sits in `blk00000.dat`. For a
+/// block with only a coinbase, that is the coinbase's `nLockTime`: the block
+/// still decodes, but its merkle root no longer matches.
+fn corrupt_block(blocks_dir: &Path, raw_block: &[u8]) -> anyhow::Result<()> {
+    let xor_key = match std::fs::read(blocks_dir.join("xor.dat")) {
+        Ok(key) => key,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => vec![0],
+        Err(err) => return Err(err.into()),
+    };
+    let blk_path = blocks_dir.join("blk00000.dat");
+    let mut blk = std::fs::read(&blk_path)?;
+    let xor = |buf: &mut [u8]| {
+        for (i, byte) in buf.iter_mut().enumerate() {
+            *byte ^= xor_key[i % xor_key.len()];
+        }
+    };
+    xor(&mut blk);
+    let start = blk
+        .windows(raw_block.len())
+        .position(|window| window == raw_block)
+        .ok_or_else(|| anyhow::anyhow!("block not found in {}", blk_path.display()))?;
+    blk[start + raw_block.len() - 1] ^= 0x01;
+    xor(&mut blk);
+    std::fs::write(&blk_path, blk)?;
+    Ok(())
+}
+
+async fn sync_from_block_files(
+    setup: PreSetup,
+    corrupt_height: Option<usize>,
+) -> anyhow::Result<()> {
     let (res_tx, _) = mpsc::unbounded::<anyhow::Result<()>>();
 
     let bitcoind = new_bitcoind(
@@ -45,6 +100,16 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
         .request("generatetoaddress", rpc_params![100, address])
         .await?;
 
+    let corrupt_raw_block = match corrupt_height {
+        Some(height) => {
+            let block_hex: String = bitcoind_client
+                .request("getblock", rpc_params![&generated_blocks[height - 1], 0])
+                .await?;
+            Some(hex::decode(block_hex)?)
+        }
+        None => None,
+    };
+
     // Flush the blocks to disk
     tracing::info!("Stopping bitcoind");
     let _stop_output: String = bitcoind_client.request("stop", rpc_params![]).await?;
@@ -52,6 +117,17 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
     drop(bitcoind_client);
 
     first_bitcoind.into_inner().await?;
+
+    let node_blocks_dir = setup.directories.bitcoin_dir.join("regtest").join("blocks");
+    let enforcer_blocks_dir = match &corrupt_raw_block {
+        Some(raw_block) => {
+            let dir = setup.directories.base_dir.path().join("enforcer-blocks");
+            copy_blocks_dir(&node_blocks_dir, &dir)?;
+            corrupt_block(&dir, raw_block)?;
+            dir
+        }
+        None => node_blocks_dir,
+    };
 
     // Restart bitcoind
     tracing::info!("Restarting bitcoind");
@@ -73,14 +149,7 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
         enable_block_template_server: false,
         coinbase_recipient: None,
         node_mempool_dat: None,
-        node_blocks_dir: Some(
-            setup
-                .directories
-                .bitcoin_dir
-                .clone()
-                .join("regtest")
-                .join("blocks"),
-        ),
+        node_blocks_dir: Some(enforcer_blocks_dir),
         node_rpc_user: bitcoind.rpc_user,
         node_rpc_pass: bitcoind.rpc_pass,
         node_rpc_port: bitcoind.rpc_port,
@@ -121,7 +190,18 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
     let config = ClientConfig::new(uri);
     let client = ValidatorServiceClient::new(http, config);
 
-    let header_info = wait_for_validator_synced(&client).await?;
+    // The validator serves its tip while the JSON-RPC sync is still running,
+    // which is where a block rejected by file sync ends up.
+    let header_info = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let header_info = wait_for_validator_synced(&client).await?;
+            if header_info.height as usize >= generated_blocks.len() {
+                return anyhow::Ok(header_info);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await??;
 
     // Verify we were able to sync to the correct height
     assert_eq!(header_info.height, 100);
@@ -149,11 +229,20 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
             .collect::<Vec<_>>()
     };
 
-    assert!(
-        stdout_lines
-            .iter()
-            .any(|line| line.contains("Completed block sync from files: 101 blocks processed"))
-    );
+    let has_line = |needle: &str| stdout_lines.iter().any(|line| line.contains(needle));
+    if corrupt_raw_block.is_none() {
+        assert!(has_line(
+            "Completed block sync from files: 101 blocks processed"
+        ));
+    } else {
+        assert!(
+            !has_line("Completed block sync from files"),
+            "file sync connected a block whose body does not match its header"
+        );
+        assert!(has_line(
+            "Block body does not match the commitments in its header and coinbase"
+        ));
+    }
 
     Ok(())
 }
