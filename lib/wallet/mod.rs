@@ -277,7 +277,23 @@ fn wallet_transaction_sort_key(tx: &BDKWalletTransaction) -> (Option<u64>, Txid)
     (timestamp, tx.txid)
 }
 
+/// Serialize creation and unlocking, including the interval between
+/// successful decryption and installing the wallet. The worker owns the
+/// guard during Argon2 even when the RPC future is dropped.
+#[derive(Default)]
+struct WalletInitializationGate(Arc<tokio::sync::Mutex<()>>);
+
+impl WalletInitializationGate {
+    fn enter(&self) -> Result<tokio::sync::OwnedMutexGuard<()>, WalletInitialization> {
+        self.0
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| WalletInitialization::Busy)
+    }
+}
+
 struct WalletInner {
+    initialization: WalletInitializationGate,
     main_client: HttpClient,
     producer: BlockProducer,
     magic: bitcoin::p2p::Magic,
@@ -634,6 +650,7 @@ impl WalletInner {
         );
 
         let inner = Self {
+            initialization: WalletInitializationGate::default(),
             config: config.clone(),
             main_client,
             producer,
@@ -707,10 +724,16 @@ impl WalletInner {
         R: TryCryptoRng,
         R::Error: 'static,
     {
+        let mut guard = self.initialization.enter()?;
+        if self.locks.read_slot().await.is_some()
+            || self.seed_store.read_mnemonic().await?.is_some()
+        {
+            return Err(WalletInitialization::AlreadyExists.into());
+        }
         // use provided RNG iff necessary
         let mut lazy_rng = None;
 
-        let (mnemonic, generated) = match mnemonic {
+        let (mut mnemonic, generated) = match mnemonic {
             Some(mnemonic) => (mnemonic, false),
             None => {
                 tracing::info!("create new wallet: no mnemonic provided, generating fresh");
@@ -746,8 +769,21 @@ impl WalletInner {
                     None => rand::rngs::ChaCha20Rng::try_from_rng(rng)
                         .map_err(error::CreateNewWallet::Rng)?,
                 };
-                let encrypted =
-                    EncryptedMnemonic::encrypt(&mut rng, &mnemonic, password, KdfParams::CURRENT)?;
+                let password = Zeroizing::new(password.to_owned());
+                let (held, words, encrypted) = tokio::task::spawn_blocking(move || {
+                    let result = EncryptedMnemonic::encrypt(
+                        &mut rng,
+                        &mnemonic,
+                        &password,
+                        KdfParams::CURRENT,
+                    );
+                    (guard, mnemonic, result)
+                })
+                .await
+                .map_err(WalletInitialization::Worker)?;
+                guard = held;
+                mnemonic = words;
+                let encrypted = encrypted?;
                 self.seed_store
                     .insert_seed(Seed::Encrypted(&encrypted), birthday_height)
                     .await?;
@@ -764,6 +800,7 @@ impl WalletInner {
 
         // Same lock order as other places
         let mut write_guard = self.locks.write_slot().await;
+        drop(guard);
         let mut database = self.locks.db(&write_guard).await;
         let network = self.validator().network();
         let wallet = WalletInner::initialize_wallet_from_mnemonic(
@@ -783,6 +820,7 @@ impl WalletInner {
         &self,
         password: &str,
     ) -> Result<(), error::UnlockExistingWallet> {
+        let guard = self.initialization.enter()?;
         if self.locks.read_slot().await.is_some() {
             return Err(WalletInitialization::AlreadyUnlocked.into());
         }
@@ -806,7 +844,14 @@ impl WalletInner {
 
         tracing::debug!("unlock wallet: decrypting mnemonic");
 
-        let mnemonic = encrypted.decrypt(password).map_err(|err| {
+        let password = Zeroizing::new(password.to_owned());
+        let (_held, result) = tokio::task::spawn_blocking(move || {
+            let result = encrypted.decrypt(&password);
+            (guard, result)
+        })
+        .await
+        .map_err(WalletInitialization::Worker)?;
+        let mnemonic = result.map_err(|err| {
             tracing::error!("failed to decrypt mnemonic: {:#}", ErrorChain::new(&err));
             WalletInitialization::InvalidPassword
         })?;

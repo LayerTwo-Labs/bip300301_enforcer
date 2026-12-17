@@ -104,6 +104,12 @@ impl ToStatus for DataMismatch {
 // Errors related to creating/unlocking wallets.
 #[derive(Debug, Diagnostic, Error)]
 pub enum WalletInitialization {
+    #[error("another CreateWallet or UnlockWallet call is in progress, retry later")]
+    #[diagnostic(code(wallet_initialization_busy))]
+    Busy,
+    #[error("wallet password worker failed")]
+    #[diagnostic(code(wallet_password_worker_failed))]
+    Worker(#[source] tokio::task::JoinError),
     #[error("enforcer wallet already unlocked")]
     #[diagnostic(code(wallet_already_unlocked))]
     AlreadyUnlocked,
@@ -136,6 +142,8 @@ impl ToStatus for WalletInitialization {
             Self::DataMismatch(_) => connectrpc::ErrorCode::Internal,
             Self::NotFound => connectrpc::ErrorCode::NotFound,
             Self::AlreadyExists => connectrpc::ErrorCode::AlreadyExists,
+            Self::Busy => connectrpc::ErrorCode::Aborted,
+            Self::Worker(_) => connectrpc::ErrorCode::Internal,
             Self::AlreadyUnlocked => connectrpc::ErrorCode::AlreadyExists,
         })
     }
