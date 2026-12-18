@@ -30,6 +30,7 @@ blinded_m6_roundtrip
 bundle_proposal_order
 consecutive_deposits
 deposit_withdraw_roundtrip
+gbt_sigop_limit_with_withdrawal
 mempool_m6_for_an_expiring_bundle
 peer_deposit_relay
 replay_protection
