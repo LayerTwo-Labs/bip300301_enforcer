@@ -1086,7 +1086,6 @@ dependencies = [
 [[package]]
 name = "cusf-enforcer-mempool"
 version = "0.4.0"
-source = "git+https://github.com/LayerTwo-Labs/cusf-enforcer-mempool.git?rev=192bd86619ecb4cfade4155258cfe8eef8e62dd5#192bd86619ecb4cfade4155258cfe8eef8e62dd5"
 dependencies = [
  "anyhow",
  "async-trait",

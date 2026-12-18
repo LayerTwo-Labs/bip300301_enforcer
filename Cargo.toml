@@ -128,3 +128,8 @@ branch = "temp-dir-leak"
 [patch.crates-io.tracing-appender]
 git = "https://github.com/torkelrogstad/tokio-tracing.git"
 branch = "log-rotation-size"
+
+# TESTING ONLY (do not commit): sigop-aware template building in a local
+# cusf-enforcer-mempool clone.
+[patch."https://github.com/LayerTwo-Labs/cusf-enforcer-mempool.git"]
+cusf-enforcer-mempool = { path = "../cusf-enforcer-mempool/lib" }

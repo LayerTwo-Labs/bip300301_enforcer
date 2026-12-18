@@ -1801,6 +1801,31 @@ pub fn tests(
         crate::test_gbt_proposal::test_gbt_proposal,
     ));
 
+    async_trials.push(new_trial_with_setup_opts(
+        crate::test_gbt_sigop_limit::TEST_NAME.to_string(),
+        TestSetupComponents {
+            bin_paths: bin_paths.clone(),
+            network: Network::Regtest,
+            mode: Mode::GetBlockTemplate,
+            file_registry: file_registry.clone(),
+            failure_collector: failure_collector.clone(),
+        },
+        crate::setup::SetupOpts::default(),
+        crate::test_gbt_sigop_limit::test_gbt_sigop_limit,
+    ));
+
+    async_trials.push(new_trial_with_setup(
+        crate::test_gbt_sigop_limit::WITHDRAWAL_TEST_NAME.to_string(),
+        TestSetupComponents {
+            bin_paths: bin_paths.clone(),
+            network: Network::Regtest,
+            mode: Mode::GetBlockTemplate,
+            file_registry: file_registry.clone(),
+            failure_collector: failure_collector.clone(),
+        },
+        crate::test_gbt_sigop_limit::test_gbt_sigop_limit_with_withdrawal,
+    ));
+
     async_trials.push(new_bespoke_trial(
         crate::test_gbt_during_initial_sync::TEST_NAME,
         bin_paths,
