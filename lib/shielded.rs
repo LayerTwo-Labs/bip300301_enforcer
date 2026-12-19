@@ -53,7 +53,14 @@ pub struct ShieldedConfig {
     /// Serve the `shielded_*` JSON-RPC methods on this address.
     #[arg(long = "shielded-rpc-addr", default_value = "127.0.0.1:8124")]
     pub rpc_addr: SocketAddr,
+    /// Keep accumulator values of reorganised blocks for this many blocks,
+    /// so wallets can prove payments that depended on them a no-op.
+    #[arg(long = "shielded-archive-retention", default_value_t = scsv_node::store::DEFAULT_RETENTION)]
+    pub archive_retention: u64,
 }
+
+/// Compact the journal once it holds this many disconnect records.
+const COMPACT_AFTER_DISCONNECTS: usize = 64;
 
 #[derive(Debug, Diagnostic, Error)]
 pub enum Error {
@@ -106,13 +113,13 @@ pub struct Info {
 
 impl Shielded {
     /// Opens (or creates) the journal for `slot` in `dir` and replays it.
-    pub fn open(slot: SidechainNumber, dir: &Path) -> Result<Self, Error> {
+    pub fn open(slot: SidechainNumber, dir: &Path, retention: u64) -> Result<Self, Error> {
         std::fs::create_dir_all(dir).map_err(|source| Error::CreateDir {
             path: dir.to_owned(),
             source,
         })?;
         let path = dir.join(format!("slot-{}.journal", slot.0));
-        let store = match NodeStore::open(&path) {
+        let mut store = match NodeStore::open_with(&path, retention) {
             Ok((store, report)) => {
                 if report.truncated_bytes > 0 {
                     tracing::warn!(
@@ -124,6 +131,8 @@ impl Shielded {
                     path = %path.display(),
                     connects = report.connects,
                     disconnects = report.disconnects,
+                    archived = report.archived,
+                    pruned = report.pruned,
                     tip = ?store.node().tip(),
                     "Shielded CSV: replayed the journal"
                 );
@@ -140,14 +149,27 @@ impl Shielded {
                     "Shielded CSV: discarding the journal; rebuilding from the activation height"
                 );
                 std::fs::remove_file(&path).ok();
-                NodeStore::open(&path)?.0
+                NodeStore::open_with(&path, retention)?.0
             }
             Err(err) => return Err(err.into()),
         };
+        if store.disconnect_records() > 0 {
+            Self::compact(&mut store)?;
+        }
         Ok(Self {
             slot,
             node: Arc::new(RwLock::new(store)),
         })
+    }
+
+    fn compact(store: &mut NodeStore) -> Result<(), Error> {
+        let (old, new) = store.compact()?;
+        tracing::info!(
+            old_bytes = old,
+            new_bytes = new,
+            "Shielded CSV: compacted the journal"
+        );
+        Ok(())
     }
 
     pub fn info(&self) -> Info {
@@ -233,7 +255,13 @@ impl Shielded {
                 );
             }
         }
-        self.node.write().sync()?;
+        {
+            let mut store = self.node.write();
+            store.sync()?;
+            if store.disconnect_records() >= COMPACT_AFTER_DISCONNECTS {
+                Self::compact(&mut store)?;
+            }
+        }
         Ok(Some(diff.connected.len()))
     }
 

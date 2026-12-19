@@ -2181,6 +2181,7 @@ async fn main() -> Result<()> {
         let shielded = bip300301_enforcer_lib::shielded::Shielded::open(
             bip300301_enforcer_lib::types::SidechainNumber(slot),
             &chain_data_dir.join("shielded"),
+            cli.shielded_opts.archive_retention,
         )
         .into_diagnostic()?;
         let rpc = shielded
