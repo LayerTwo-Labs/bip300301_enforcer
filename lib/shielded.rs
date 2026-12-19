@@ -15,7 +15,7 @@
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use bitcoin::{BlockHash, OutPoint};
+use bitcoin::BlockHash;
 use bitcoin_jsonrpsee::{
     client::{GetBlockClient as _, U8Witness},
     jsonrpsee::http_client::HttpClient,
@@ -24,7 +24,7 @@ use futures::StreamExt as _;
 use jsonrpsee::{
     RpcModule,
     server::{Server, ServerHandle},
-    types::{ErrorObjectOwned, Params},
+    types::ErrorObjectOwned,
 };
 use miette::Diagnostic;
 use parking_lot::RwLock;
@@ -210,56 +210,29 @@ impl Shielded {
         }
     }
 
-    /// The `shielded_*` JSON-RPC methods.
+    /// The `shielded_*` JSON-RPC methods: `shielded_getinfo` here, the rest
+    /// from `scsv_node::rpc`, each answered under one read lock.
     pub fn rpc_module(&self) -> RpcModule<Self> {
         let mut module = RpcModule::new(self.clone());
-        let ok = |res: Result<(), jsonrpsee::core::RegisterMethodError>| {
-            res.expect("method names are unique")
-        };
-        ok(module
+        module
             .register_method("shielded_getinfo", |_, ctx, _| {
                 serde_json::to_value(ctx.info()).expect("Info serializes")
             })
-            .map(drop));
-        ok(module
-            .register_method("shielded_getnullifier", |params, ctx, _| {
-                let pk = hex32(&params, "public key")?;
-                Ok::<_, ErrorObjectOwned>(ctx.with_node(|node| {
-                    node.nullifier(&pk).map(|e| {
-                        serde_json::json!({
-                            "pk": hex::encode(e.pk),
-                            "tx_comm": hex::encode(e.tx_comm),
-                            "loc": hex::encode(e.loc),
-                            "fee_acct_comm": hex::encode(e.fee_acct_comm.0),
-                            "element": hex::encode(e.element()),
+            .expect("method names are unique");
+        for &method in scsv_node::rpc::METHODS {
+            module
+                .register_method(method, move |params, ctx, _| {
+                    let params: serde_json::Value = match params.as_str() {
+                        None => serde_json::Value::Array(Vec::new()),
+                        Some(_) => params.parse()?,
+                    };
+                    ctx.with_node(|node| scsv_node::rpc::handle(node, method, params))
+                        .map_err(|err| {
+                            ErrorObjectOwned::owned(err.code(), err.to_string(), None::<()>)
                         })
-                    })
-                }))
-            })
-            .map(drop));
-        ok(module
-            .register_method("shielded_getdeposit", |params, ctx, _| {
-                let (txid, vout): (bitcoin::Txid, u32) = params.parse()?;
-                let outpoint = OutPoint { txid, vout };
-                Ok::<_, ErrorObjectOwned>(ctx.with_node(|node| {
-                    node.deposit(&outpoint).map(|e| {
-                        serde_json::json!({
-                            "outpoint": e.outpoint.to_string(),
-                            "address": hex::encode(e.address.0),
-                            "value_sat": e.value.to_sat(),
-                            "loc": hex::encode(e.loc),
-                            "element": hex::encode(e.element()),
-                        })
-                    })
-                }))
-            })
-            .map(drop));
-        ok(module
-            .register_method("shielded_isaccvaluehistoric", |params, ctx, _| {
-                let v = hex32(&params, "accumulator value")?;
-                Ok::<_, ErrorObjectOwned>(ctx.with_node(|node| node.is_historic(&v)))
-            })
-            .map(drop));
+                })
+                .expect("method names are unique");
+        }
         module
     }
 
@@ -271,17 +244,4 @@ impl Shielded {
         tracing::info!("Listening for Shielded CSV JSON-RPC on {addr}");
         Ok(server.start(self.rpc_module()))
     }
-}
-
-fn hex32(params: &Params<'_>, what: &str) -> Result<[u8; 32], ErrorObjectOwned> {
-    let (s,): (String,) = params.parse()?;
-    let invalid = || {
-        ErrorObjectOwned::owned(
-            jsonrpsee::types::error::INVALID_PARAMS_CODE,
-            format!("{what} must be 32 bytes of hex"),
-            None::<()>,
-        )
-    };
-    let bytes = hex::decode(s).map_err(|_| invalid())?;
-    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| invalid())
 }

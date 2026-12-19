@@ -3663,7 +3663,10 @@ name = "scsv-node"
 version = "0.1.0"
 dependencies = [
  "bitcoin",
+ "hex",
  "scsv-primitives",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
