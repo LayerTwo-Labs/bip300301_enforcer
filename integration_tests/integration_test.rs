@@ -1667,6 +1667,34 @@ pub fn tests(
         template_weight_comps(),
         crate::test_aggregated_deposit_weight::test_two_treasury_deposit_template_weight,
     ));
+    #[cfg(feature = "shielded")]
+    {
+        // The shielded JSON-RPC port. Never handed back, like the harness's
+        // own reserved ports, so no other test is offered it.
+        let port = reserve_port::ReservedPort::random().expect("a free port");
+        let rpc_port = port.port();
+        std::mem::forget(port);
+        async_trials.push(new_trial_with_setup_opts(
+            "shielded".to_string(),
+            TestSetupComponents {
+                bin_paths: bin_paths.clone(),
+                network: Network::Regtest,
+                mode: Mode::Mempool,
+                file_registry: file_registry.clone(),
+                failure_collector: failure_collector.clone(),
+            },
+            crate::setup::SetupOpts {
+                // OP_DRIVECHAIN outputs are non-standard on stock Bitcoin Core.
+                bitcoind_args: vec!["-acceptnonstdtxn=1".to_owned()],
+                enforcer_args: vec![
+                    format!("--shielded-slot={}", DummySidechain::SIDECHAIN_NUMBER.0),
+                    format!("--shielded-rpc-addr=127.0.0.1:{rpc_port}"),
+                ],
+                ..Default::default()
+            },
+            move |post_setup| crate::test_shielded::test_shielded(post_setup, rpc_port),
+        ));
+    }
     async_trials.push(new_trial_with_setup(
         "consecutive_deposits".to_string(),
         TestSetupComponents {

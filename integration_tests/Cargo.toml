@@ -30,6 +30,8 @@ rand = { workspace = true, features = ["thread_rng"] }
 reqwest = { workspace = true }
 reserve-port = { workspace = true }
 rusqlite = { workspace = true }
+# Shielded CSV (feature `shielded`): cusf-shield checked out next to this repository.
+scsv-primitives = { path = "../../cusf-shield/crates/scsv-primitives", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 temp-dir = { workspace = true }
@@ -45,6 +47,8 @@ default = ["rustls"]
 openssl = ["bip300301_enforcer_lib/openssl"]
 rustls = ["bip300301_enforcer_lib/rustls"]
 rustls-ring = ["bip300301_enforcer_lib/rustls-ring"]
+# The `shielded` test. Needs an enforcer built with `--features shielded`.
+shielded = ["dep:scsv-primitives"]
 
 [lints]
 workspace = true

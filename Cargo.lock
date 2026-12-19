@@ -483,6 +483,7 @@ dependencies = [
  "reqwest 0.13.5",
  "reserve-port",
  "rusqlite",
+ "scsv-primitives",
  "serde",
  "serde_json",
  "temp-dir",

@@ -32,6 +32,8 @@ mod test_replay_protection;
 mod test_replayed_block_connect;
 mod test_rest_disabled;
 mod test_seed_migration;
+#[cfg(feature = "shielded")]
+mod test_shielded;
 mod test_sidechain_ack_policy;
 mod test_sidechain_proposal_reorg;
 mod test_unconfirmed_transactions;
