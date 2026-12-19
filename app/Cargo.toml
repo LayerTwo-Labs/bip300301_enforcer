@@ -45,6 +45,8 @@ default = ["rustls"]
 openssl = ["bip300301_enforcer_lib/openssl"]
 rustls = ["bip300301_enforcer_lib/rustls"]
 rustls-ring = ["bip300301_enforcer_lib/rustls-ring"]
+# Follow Shielded CSV on a sidechain slot (`--shielded-slot`).
+shielded = ["bip300301_enforcer_lib/shielded"]
 
 [lints]
 workspace = true

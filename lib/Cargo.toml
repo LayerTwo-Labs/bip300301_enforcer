@@ -60,12 +60,16 @@ transitive = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
+# Shielded CSV (feature `shielded`). Path dependency: check out
+# https://github.com/rsantacroce/cusf-shield next to this repository.
+scsv-node = { path = "../../cusf-shield/crates/scsv-node", optional = true }
 
 [features]
 default = ["rustls"]
 openssl = ["bdk_electrum/use-openssl"]
 rustls = ["bdk_electrum/use-rustls"]
 rustls-ring = ["bdk_electrum/use-rustls-ring"]
+shielded = ["dep:scsv-node", "jsonrpsee/server"]
 
 [dev-dependencies]
 rand = { workspace = true, features = ["thread_rng"] }

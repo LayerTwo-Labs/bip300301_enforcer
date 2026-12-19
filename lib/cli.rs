@@ -462,6 +462,9 @@ pub struct Config {
     /// Serve gRPCs on this address
     #[arg(default_value_t = DEFAULT_SERVE_GRPC_ADDR, long)]
     pub serve_grpc_addr: SocketAddr,
+    #[cfg(feature = "shielded")]
+    #[command(flatten)]
+    pub shielded_opts: crate::shielded::ShieldedConfig,
     #[command(flatten)]
     pub wallet_opts: WalletConfig,
 

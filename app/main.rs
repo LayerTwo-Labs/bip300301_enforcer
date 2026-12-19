@@ -2170,6 +2170,30 @@ async fn main() -> Result<()> {
         });
     }
 
+    #[cfg(feature = "shielded")]
+    let _shielded_rpc = if let Some(slot) = cli.shielded_opts.slot {
+        let shielded = bip300301_enforcer_lib::shielded::Shielded::new(
+            bip300301_enforcer_lib::types::SidechainNumber(slot),
+        );
+        let rpc = shielded
+            .serve_rpc(cli.shielded_opts.rpc_addr)
+            .await
+            .into_diagnostic()?;
+        let validator = enforcer_validator(&enforcer).clone();
+        let mainchain_client = mainchain_client.clone();
+        let cancel = cancel.clone();
+        tasks.spawn(async move {
+            let res = shielded
+                .run(validator, mainchain_client, cancel)
+                .await
+                .map_err(miette::Report::from_err);
+            ("Shielded CSV sync task", res)
+        });
+        Some(rpc)
+    } else {
+        None
+    };
+
     if let Some(wallet) = enforcer_wallet(&enforcer).cloned() {
         // Big wallets (thousands of UTXOs) can get really bad performance for the
         // periodic sync. Therefore we expose a knob to disable it.
