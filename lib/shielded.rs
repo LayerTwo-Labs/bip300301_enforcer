@@ -10,10 +10,13 @@
 //! Phase 4.
 //!
 //! The accumulator starts at the network's BIP 300 activation height, which
-//! every follower therefore has to agree on. State is in memory and is
-//! rebuilt from that height on startup.
+//! every follower therefore has to agree on. State is kept in a journal
+//! (`scsv_node::store`) under `<data-dir>/<chain>/shielded/`, replayed on
+//! startup; the follower then catches up from the restored tip, including
+//! reorgs that happened while the enforcer was down. A journal that does not
+//! replay is discarded and the state rebuilt from the activation height.
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use bitcoin::BlockHash;
 use bitcoin_jsonrpsee::{
@@ -28,7 +31,10 @@ use jsonrpsee::{
 };
 use miette::Diagnostic;
 use parking_lot::RwLock;
-use scsv_node::{ConnectSummary, Node, NodeError};
+use scsv_node::{
+    ConnectSummary, Node, NodeError,
+    store::{NodeStore, StoreError},
+};
 use serde::Serialize;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -61,6 +67,14 @@ pub enum Error {
     },
     #[error("Shielded CSV node out of step with the validator")]
     Node(#[from] NodeError),
+    #[error("Shielded CSV journal")]
+    Store(#[from] StoreError),
+    #[error("failed to create the Shielded CSV data directory `{}`", path.display())]
+    CreateDir {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("disconnecting {expected}, but the Shielded CSV tip is {actual}")]
     DisconnectMismatch {
         expected: BlockHash,
@@ -78,7 +92,7 @@ pub enum Error {
 #[derive(Clone)]
 pub struct Shielded {
     slot: SidechainNumber,
-    node: Arc<RwLock<Node>>,
+    node: Arc<RwLock<NodeStore>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -91,27 +105,65 @@ pub struct Info {
 }
 
 impl Shielded {
-    pub fn new(slot: SidechainNumber) -> Self {
-        Self {
+    /// Opens (or creates) the journal for `slot` in `dir` and replays it.
+    pub fn open(slot: SidechainNumber, dir: &Path) -> Result<Self, Error> {
+        std::fs::create_dir_all(dir).map_err(|source| Error::CreateDir {
+            path: dir.to_owned(),
+            source,
+        })?;
+        let path = dir.join(format!("slot-{}.journal", slot.0));
+        let store = match NodeStore::open(&path) {
+            Ok((store, report)) => {
+                if report.truncated_bytes > 0 {
+                    tracing::warn!(
+                        bytes = report.truncated_bytes,
+                        "Shielded CSV: cut a torn or corrupt tail off the journal"
+                    );
+                }
+                tracing::info!(
+                    path = %path.display(),
+                    connects = report.connects,
+                    disconnects = report.disconnects,
+                    tip = ?store.node().tip(),
+                    "Shielded CSV: replayed the journal"
+                );
+                store
+            }
+            Err(
+                err @ (StoreError::Replay { .. }
+                | StoreError::Malformed { .. }
+                | StoreError::NotJournal(_)),
+            ) => {
+                tracing::warn!(
+                    error = %crate::errors::ErrorChain::new(&err),
+                    path = %path.display(),
+                    "Shielded CSV: discarding the journal; rebuilding from the activation height"
+                );
+                std::fs::remove_file(&path).ok();
+                NodeStore::open(&path)?.0
+            }
+            Err(err) => return Err(err.into()),
+        };
+        Ok(Self {
             slot,
-            node: Arc::new(RwLock::new(Node::new())),
-        }
+            node: Arc::new(RwLock::new(store)),
+        })
     }
 
     pub fn info(&self) -> Info {
-        let node = self.node.read();
-        let tip = node.tip();
+        let store = self.node.read();
+        let tip = store.node().tip();
         Info {
             slot: self.slot.0,
             tip: tip.map(|(hash, _)| hash),
             height: tip.map(|(_, height)| height),
-            acc_value: hex::encode(node.acc_value()),
+            acc_value: hex::encode(store.node().acc_value()),
         }
     }
 
     /// Read access to the node, for proofs.
     pub fn with_node<R>(&self, f: impl FnOnce(&Node) -> R) -> R {
-        f(&self.node.read())
+        f(self.node.read().node())
     }
 
     /// Brings the node up to the validator's tip. Returns the number of
@@ -121,7 +173,7 @@ impl Shielded {
         validator: &Validator,
         client: &HttpClient,
     ) -> Result<Option<usize>, Error> {
-        let cursor = self.node.read().tip().map(|(hash, _)| hash);
+        let cursor = self.node.read().node().tip().map(|(hash, _)| hash);
         let Some(diff) = validator.chain_diff(cursor)? else {
             return Ok(None);
         };
@@ -133,7 +185,7 @@ impl Shielded {
                 ?cursor,
                 "Shielded CSV: rebuilding from the activation height"
             );
-            *self.node.write() = Node::new();
+            self.node.write().reset()?;
         }
         for block_hash in &diff.disconnected {
             let actual = self.node.write().disconnect_tip()?;
@@ -181,6 +233,7 @@ impl Shielded {
                 );
             }
         }
+        self.node.write().sync()?;
         Ok(Some(diff.connected.len()))
     }
 

@@ -2172,9 +2172,11 @@ async fn main() -> Result<()> {
 
     #[cfg(feature = "shielded")]
     let _shielded_rpc = if let Some(slot) = cli.shielded_opts.slot {
-        let shielded = bip300301_enforcer_lib::shielded::Shielded::new(
+        let shielded = bip300301_enforcer_lib::shielded::Shielded::open(
             bip300301_enforcer_lib::types::SidechainNumber(slot),
-        );
+            &chain_data_dir.join("shielded"),
+        )
+        .into_diagnostic()?;
         let rpc = shielded
             .serve_rpc(cli.shielded_opts.rpc_addr)
             .await
