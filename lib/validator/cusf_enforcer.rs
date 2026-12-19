@@ -530,6 +530,18 @@ impl Validator {
         &mut self,
         tx: &Transaction,
     ) -> Result<(TxAcceptAction, Option<(SidechainNumber, M6id)>), AcceptTxError> {
+        // Stateless, so it runs before the database is touched.
+        #[cfg(feature = "shielded")]
+        if self.shielded_policy
+            && let Err(err) = scsv_node::policy::check_tx(tx)
+        {
+            tracing::debug!(
+                txid = %tx.compute_txid(),
+                error = %ErrorChain::new(&err),
+                "Rejecting tx: Shielded CSV mempool policy"
+            );
+            return Ok((TxAcceptAction::Reject, None));
+        }
         let mut rwtxn = self.dbs.write_txn()?;
         // A fatal error here isn't something that means we should
         // call out to the `invalidateblock` RPC. It simply means

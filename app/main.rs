@@ -1916,6 +1916,12 @@ async fn main() -> Result<()> {
         network_params,
     )
     .into_diagnostic()?;
+    #[cfg(feature = "shielded")]
+    let validator = if cli.shielded_opts.slot.is_some() {
+        validator.with_shielded_policy()
+    } else {
+        validator
+    };
 
     // The block reward recipient for served templates. Parsed network-agnostically
     // by clap, so check it against the network the node actually reports.

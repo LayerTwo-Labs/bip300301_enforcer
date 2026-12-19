@@ -65,6 +65,10 @@ pub struct Validator {
     mainchain_blocks_dir: Option<PathBuf>,
     network: bitcoin::Network,
     network_params: NetworkParams,
+    /// Reject transactions with malformed or invalid Shielded CSV aggregate
+    /// nullifiers from the mempool (`scsv_node::policy`).
+    #[cfg(feature = "shielded")]
+    shielded_policy: bool,
 }
 
 /// Reports whether Core answered that it holds no such mempool entry.
@@ -110,7 +114,18 @@ impl Validator {
             mainchain_blocks_dir,
             network,
             network_params,
+            #[cfg(feature = "shielded")]
+            shielded_policy: false,
         })
+    }
+
+    /// Applies the Shielded CSV mempool policy (`scsv_node::policy`) in
+    /// `accept_tx`: transactions carrying a malformed or invalid aggregate
+    /// nullifier are kept out of the mempool and so out of block templates.
+    #[cfg(feature = "shielded")]
+    pub fn with_shielded_policy(mut self) -> Self {
+        self.shielded_policy = true;
+        self
     }
 
     /// Withdrawal bundle `m6id` for `sidechain_number`, if it is pending at
