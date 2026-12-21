@@ -319,6 +319,11 @@ jobs:
 
       - name: Install electrs
         if: steps.cache-electrs.outputs.cache-hit != 'true'
+        # electrs pins librocksdb-sys 0.11 (RocksDB 8.1.1), which uses
+        # uint64_t without including <cstdint>. Current runner GCC no
+        # longer pulls it in transitively, so force-include it.
+        env:
+          CXXFLAGS: -include cstdint
         run: |
           git clone --branch ${{ env.ELECTRS_VERSION }} --depth 1 https://github.com/mempool/electrs.git ${{ runner.temp }}/electrs
           cd ${{ runner.temp }}/electrs
