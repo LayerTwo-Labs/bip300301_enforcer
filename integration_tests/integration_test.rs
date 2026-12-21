@@ -1290,6 +1290,17 @@ pub fn tests(
         },
         crate::test_file_based_block_parser::test_file_based_block_parser_corrupt_block,
     )]);
+    async_trials.extend([new_trial(
+        "file_based_block_parser_shutdown".to_string(),
+        TestSetupComponents {
+            bin_paths: bin_paths.clone(),
+            network: Network::Regtest,
+            mode: Mode::NoMempool,
+            file_registry: file_registry.clone(),
+            failure_collector: failure_collector.clone(),
+        },
+        crate::test_file_based_block_parser::test_file_based_block_parser_shutdown,
+    )]);
     // `new_trial` for the same reason as the block-file parser above: the path
     // it needs lives in a temp dir that does not exist until setup runs, so the
     // enforcer has to be spawned by the test itself.

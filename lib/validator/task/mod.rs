@@ -2451,13 +2451,38 @@ impl BlockHandler<'_> {
                 main_blocks_dir.display()
             );
 
-            match block_files::sync_from_directory(
-                self,
-                event_tx,
-                &mut missing_blocks,
-                main_blocks_dir,
-                cancel.clone(),
-            ) {
+            // Off the async task, so that the caller can observe shutdown and
+            // cancel the sync.
+            let BlockHandler {
+                dbs: _,
+                network,
+                params,
+                thresholds,
+                require_payable_bundles,
+            } = *self;
+            let dbs = dbs.clone();
+            let event_tx = event_tx.clone();
+            let cancel = cancel.clone();
+            let (result, remaining_blocks) = tokio::task::spawn_blocking(move || {
+                let handler = BlockHandler {
+                    dbs: &dbs,
+                    network,
+                    params,
+                    thresholds,
+                    require_payable_bundles,
+                };
+                let result = block_files::sync_from_directory(
+                    &handler,
+                    &event_tx,
+                    &mut missing_blocks,
+                    main_blocks_dir,
+                    cancel,
+                );
+                (result, missing_blocks)
+            })
+            .await?;
+            missing_blocks = remaining_blocks;
+            match result {
                 Ok(total_handled_blocks) => {
                     total_blocks_synced += total_handled_blocks as usize;
                     tracing::info!(
