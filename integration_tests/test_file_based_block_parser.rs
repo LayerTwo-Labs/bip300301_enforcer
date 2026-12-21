@@ -13,6 +13,13 @@ use crate::{
     util::Enforcer,
 };
 
+enum Corruption {
+    /// Flip a byte in the block at this height
+    Block(usize),
+    /// Truncate `xor.dat` to 7 bytes
+    XorKey,
+}
+
 pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()> {
     sync_from_block_files(setup, None).await
 }
@@ -21,7 +28,13 @@ pub async fn test_file_based_block_parser(setup: PreSetup) -> anyhow::Result<()>
 /// The corrupt block still decodes, so only a commitment check catches it. The
 /// enforcer must fall back to RPC, where bitcoind serves its intact copy.
 pub async fn test_file_based_block_parser_corrupt_block(setup: PreSetup) -> anyhow::Result<()> {
-    sync_from_block_files(setup, Some(50)).await
+    sync_from_block_files(setup, Some(Corruption::Block(50))).await
+}
+
+/// A blocks dir whose `xor.dat` is not 8 bytes cannot be read. The enforcer
+/// must fall back to RPC, as for any other unreadable blocks dir.
+pub async fn test_file_based_block_parser_malformed_xor_key(setup: PreSetup) -> anyhow::Result<()> {
+    sync_from_block_files(setup, Some(Corruption::XorKey)).await
 }
 
 /// SIGINT while the enforcer syncs from the blocks dir must stop that sync,
@@ -182,7 +195,7 @@ fn corrupt_block(blocks_dir: &Path, raw_block: &[u8]) -> anyhow::Result<()> {
 
 async fn sync_from_block_files(
     setup: PreSetup,
-    corrupt_height: Option<usize>,
+    corruption: Option<Corruption>,
 ) -> anyhow::Result<()> {
     let (res_tx, _) = mpsc::unbounded::<anyhow::Result<()>>();
 
@@ -215,14 +228,14 @@ async fn sync_from_block_files(
         .request("generatetoaddress", rpc_params![100, address])
         .await?;
 
-    let corrupt_raw_block = match corrupt_height {
-        Some(height) => {
+    let corrupt_raw_block = match corruption {
+        Some(Corruption::Block(height)) => {
             let block_hex: String = bitcoind_client
                 .request("getblock", rpc_params![&generated_blocks[height - 1], 0])
                 .await?;
             Some(hex::decode(block_hex)?)
         }
-        None => None,
+        Some(Corruption::XorKey) | None => None,
     };
 
     // Flush the blocks to disk
@@ -234,14 +247,20 @@ async fn sync_from_block_files(
     first_bitcoind.into_inner().await?;
 
     let node_blocks_dir = setup.directories.bitcoin_dir.join("regtest").join("blocks");
-    let enforcer_blocks_dir = match &corrupt_raw_block {
-        Some(raw_block) => {
+    let enforcer_blocks_dir = match (&corruption, &corrupt_raw_block) {
+        (Some(Corruption::Block(_)), Some(raw_block)) => {
             let dir = setup.directories.base_dir.path().join("enforcer-blocks");
             copy_blocks_dir(&node_blocks_dir, &dir)?;
             corrupt_block(&dir, raw_block)?;
             dir
         }
-        None => node_blocks_dir,
+        (Some(Corruption::XorKey), _) => {
+            let dir = setup.directories.base_dir.path().join("enforcer-blocks");
+            copy_blocks_dir(&node_blocks_dir, &dir)?;
+            std::fs::write(dir.join("xor.dat"), [0; 7])?;
+            dir
+        }
+        _ => node_blocks_dir,
     };
 
     // Restart bitcoind
@@ -345,18 +364,26 @@ async fn sync_from_block_files(
     };
 
     let has_line = |needle: &str| stdout_lines.iter().any(|line| line.contains(needle));
-    if corrupt_raw_block.is_none() {
-        assert!(has_line(
+    match corruption {
+        None => assert!(has_line(
             "Completed block sync from files: 101 blocks processed"
-        ));
-    } else {
-        assert!(
-            !has_line("Completed block sync from files"),
-            "file sync connected a block whose body does not match its header"
-        );
-        assert!(has_line(
-            "Block body does not match the commitments in its header and coinbase"
-        ));
+        )),
+        Some(Corruption::Block(_)) => {
+            assert!(
+                !has_line("Completed block sync from files"),
+                "file sync connected a block whose body does not match its header"
+            );
+            assert!(has_line(
+                "Block body does not match the commitments in its header and coinbase"
+            ));
+        }
+        Some(Corruption::XorKey) => {
+            anyhow::ensure!(
+                !has_line("Panicked during execution"),
+                "the enforcer panicked on a malformed xor.dat"
+            );
+            assert!(has_line("Error syncing blocks from blocks dir"));
+        }
     }
 
     Ok(())

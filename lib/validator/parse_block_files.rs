@@ -402,6 +402,8 @@ impl<'a> Iterator for BlockFileIterator<'a> {
 
 #[derive(Debug, Diagnostic, Error)]
 pub enum BlockDirectoryParserError {
+    #[error("expected an 8-byte XOR key, got {0} bytes")]
+    InvalidXorKeyLength(usize),
     #[error("failed to read XOR key at `{path}`")]
     ReadXorKey {
         path: PathBuf,
@@ -435,7 +437,9 @@ impl BlockDirectoryParser {
             }
         })?;
 
-        let xor_key: [u8; 8] = xor_key.try_into().expect("xor.dat is not 8 bytes");
+        let xor_key: [u8; 8] = xor_key.try_into().map_err(|bytes: Vec<u8>| {
+            BlockDirectoryParserError::InvalidXorKeyLength(bytes.len())
+        })?;
 
         let xor_key = if xor_key.iter().all(|b| *b == 0) {
             None
