@@ -12,10 +12,12 @@ use bdk_electrum::{
     electrum_client::{self, ElectrumApi},
 };
 use bdk_esplora::esplora_client;
+// `descriptor!` expands to paths under a bare `miniscript`.
+use bdk_wallet::miniscript::{self, descriptor::KeyMap};
 use bdk_wallet::{
     self, KeychainKind,
-    descriptor::IntoWalletDescriptor as _,
-    keys::{DerivableKey as _, ExtendedKey, bip39::Mnemonic},
+    descriptor::{ExtendedDescriptor, IntoWalletDescriptor as _},
+    keys::bip39::Mnemonic,
     signer::SignersContainer,
 };
 use bitcoin::{
@@ -66,6 +68,13 @@ mod util;
 
 pub(crate) type Persistence = thread_safe_connection::ThreadSafeConnection;
 type PersistenceError = <Persistence as bdk_wallet::AsyncWalletPersister>::Error;
+
+/// A BIP 84 keychain: the public descriptor BDK tracks, and the keys that
+/// sign for it, which stay out of BDK.
+struct Bip84Keychain {
+    descriptor: ExtendedDescriptor,
+    keymap: KeyMap,
+}
 
 struct BdkWallet {
     wallet: bdk_wallet::PersistedWallet<Persistence>,
@@ -455,29 +464,31 @@ impl WalletInner {
         self.sync_state.record_result(result)
     }
 
-    fn bip84_descriptors(
+    /// The external and internal keychains, built from the seed without
+    /// rendering the xpriv as text.
+    fn bip84_keychains(
         mnemonic: &Mnemonic,
         network: bdk_wallet::bitcoin::Network,
         coin_type: u32,
-    ) -> Result<(Zeroizing<String>, Zeroizing<String>), error::InitWalletFromMnemonic> {
-        let extended_key: ExtendedKey = mnemonic.clone().into_extended_key()?;
-
-        let xpriv = extended_key
-            .into_xprv(network.into())
-            .ok_or(error::InitWalletFromMnemonic::DeriveXpriv)?;
-
-        // The descriptors embed the xpriv, so they are wiped on drop.
-        Ok((
-            Zeroizing::new(format!("wpkh({xpriv}/84'/{coin_type}'/0'/0/*)")),
-            Zeroizing::new(format!("wpkh({xpriv}/84'/{coin_type}'/0'/1/*)")),
-        ))
+    ) -> Result<(Bip84Keychain, Bip84Keychain), error::InitWalletFromMnemonic> {
+        let seed = Zeroizing::new(mnemonic.to_seed(""));
+        let xpriv = bitcoin::bip32::Xpriv::new_master(network, seed.as_slice())?;
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let keychain = |change: u32| -> Result<_, error::InitWalletFromMnemonic> {
+            let path: bitcoin::bip32::DerivationPath =
+                format!("m/84'/{coin_type}'/0'/{change}").parse()?;
+            let (descriptor, keymap) = bdk_wallet::descriptor!(wpkh((xpriv, path)))?
+                .into_wallet_descriptor(&secp, network.into())?;
+            Ok(Bip84Keychain { descriptor, keymap })
+        };
+        Ok((keychain(0)?, keychain(1)?))
     }
 
     /// Insists on exactly these descriptors. `Ok(None)` if the database holds
     /// no wallet yet.
     async fn load_bdk_wallet(
-        external_desc: &str,
-        internal_desc: &str,
+        external_desc: &ExtendedDescriptor,
+        internal_desc: &ExtendedDescriptor,
         network: bdk_wallet::bitcoin::Network,
         wallet_database: &mut Persistence,
     ) -> Result<
@@ -485,8 +496,8 @@ impl WalletInner {
         bdk_wallet::LoadWithPersistError<PersistenceError>,
     > {
         bdk_wallet::Wallet::load()
-            .descriptor(KeychainKind::External, Some(external_desc.to_owned()))
-            .descriptor(KeychainKind::Internal, Some(internal_desc.to_owned()))
+            .descriptor(KeychainKind::External, Some(external_desc.clone()))
+            .descriptor(KeychainKind::Internal, Some(internal_desc.clone()))
             .check_network(network)
             .load_wallet_async(wallet_database)
             .await
@@ -499,29 +510,31 @@ impl WalletInner {
         wallet_database: &mut Persistence,
     ) -> Result<BdkWallet, error::InitWalletFromMnemonic> {
         let coin_type = descriptor_coin_type(config, network);
-        let (external_desc, internal_desc) = Self::bip84_descriptors(mnemonic, network, coin_type)?;
+        let (external, internal) = Self::bip84_keychains(mnemonic, network, coin_type)?;
 
         tracing::debug!(%coin_type, "Attempting load of existing BDK wallet");
-        let loaded =
-            Self::load_bdk_wallet(&external_desc, &internal_desc, network, wallet_database).await;
+        let loaded = Self::load_bdk_wallet(
+            &external.descriptor,
+            &internal.descriptor,
+            network,
+            wallet_database,
+        )
+        .await;
 
-        let (bitcoin_wallet, external_desc, internal_desc) = match loaded {
+        let (bitcoin_wallet, external_keymap, internal_keymap) = match loaded {
             Ok(Some(wallet)) => {
                 tracing::info!("Loaded existing BDK wallet");
-                (wallet, external_desc, internal_desc)
+                (wallet, external.keymap, internal.keymap)
             }
 
             Ok(None) => {
                 tracing::info!(%coin_type, "Creating new BDK wallet");
 
-                let wallet = bdk_wallet::Wallet::create(
-                    external_desc.as_str().to_owned(),
-                    internal_desc.as_str().to_owned(),
-                )
-                .network(network)
-                .create_wallet_async(wallet_database)
-                .await?;
-                (wallet, external_desc, internal_desc)
+                let wallet = bdk_wallet::Wallet::create(external.descriptor, internal.descriptor)
+                    .network(network)
+                    .create_wallet_async(wallet_database)
+                    .await?;
+                (wallet, external.keymap, internal.keymap)
             }
 
             // A wallet persisted before the coin type became network-aware
@@ -530,10 +543,10 @@ impl WalletInner {
             // addresses, and re-deriving would lose sight of them.
             Err(err) if is_descriptor_mismatch(&err) && coin_type != LEGACY_COIN_TYPE => {
                 let (legacy_external, legacy_internal) =
-                    Self::bip84_descriptors(mnemonic, network, LEGACY_COIN_TYPE)?;
+                    Self::bip84_keychains(mnemonic, network, LEGACY_COIN_TYPE)?;
                 match Self::load_bdk_wallet(
-                    &legacy_external,
-                    &legacy_internal,
+                    &legacy_external.descriptor,
+                    &legacy_internal.descriptor,
                     network,
                     wallet_database,
                 )
@@ -547,7 +560,7 @@ impl WalletInner {
                              created before the derivation path became network-aware, and \
                              keeps deriving addresses under the path it was created with.",
                         );
-                        (wallet, legacy_external, legacy_internal)
+                        (wallet, legacy_external.keymap, legacy_internal.keymap)
                     }
                     // Not a legacy wallet either. Report the original
                     // mismatch, against the descriptor this build wanted.
@@ -559,16 +572,8 @@ impl WalletInner {
         };
 
         // The wallet holds public descriptors only. Signing keys come from
-        // the descriptors it was opened with, which are the legacy coin
-        // type's when the fallback adopted an older wallet.
-        let secp = bitcoin::secp256k1::Secp256k1::new();
-        let (_, external_keymap) = external_desc
-            .as_str()
-            .into_wallet_descriptor(&secp, network.into())?;
-        let (_, internal_keymap) = internal_desc
-            .as_str()
-            .into_wallet_descriptor(&secp, network.into())?;
-
+        // the keychains it was opened with, which are the legacy coin type's
+        // when the fallback adopted an older wallet.
         let external_signers = SignersContainer::build(
             external_keymap,
             bitcoin_wallet.public_descriptor(KeychainKind::External),
