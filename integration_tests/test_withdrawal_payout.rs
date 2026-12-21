@@ -110,6 +110,11 @@ async fn m4_block(post_setup: &PostSetup, vote: u8) -> anyhow::Result<BlockHash>
     Ok(hash)
 }
 
+/// One block that upvotes the only pending bundle, and carries no other txs.
+pub async fn upvote_block(post_setup: &PostSetup) -> anyhow::Result<BlockHash> {
+    m4_block(post_setup, 0).await
+}
+
 /// A bundle that is payable at the tip but not in the block being built, because
 /// our own coinbase ALARMs it back to the threshold. The block must still be
 /// produced, without paying it.

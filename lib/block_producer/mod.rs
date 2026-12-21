@@ -412,6 +412,7 @@ impl BlockProducer {
                 .extend(fake_suffix_txs.into_iter().map(|tx| {
                     initial_block_template::SuffixTxsItem::Reserved {
                         weight: tx.weight(),
+                        sigop_cost: suffix_tx_sigop_cost(&tx),
                     }
                 }));
         }
@@ -496,7 +497,7 @@ impl BlockProducer {
                     .in_mut()
                     .to_right(template.coinbase_txouts);
                 let mut coinbase_builder = CoinbaseBuilder::new(coinbase_txouts)?;
-                for (tx, _) in template.prefix_txs {
+                for (tx, _, _) in template.prefix_txs {
                     if let Some(bmm_request) = parse_m8_tx(tx)
                         && coinbase_builder
                             .messages()
@@ -513,7 +514,7 @@ impl BlockProducer {
                     .build_extension()
                     .map_err(error::FinalizeBlockTemplateInner::GenerateSuffixCoinbaseTxouts)?;
                 coinbase_txouts.extend(coinbase_txouts_suffix.iter().cloned());
-                let prefix_txs: Vec<_> = template.prefix_txs.iter().map(|(tx, _)| tx).collect();
+                let prefix_txs: Vec<_> = template.prefix_txs.iter().map(|(tx, _, _)| tx).collect();
                 let block = Self::dry_run_block(tip, height, coinbase_txouts, &prefix_txs);
                 let withdrawal_state = crate::validator::cusf_enforcer::get_withdrawal_state_after(
                     &self.inner.validator,
@@ -530,14 +531,21 @@ impl BlockProducer {
                         Some(&withdrawal_state.pending_withdrawals),
                     )
                     .await?;
-                template
-                    .suffix_txs
-                    .extend(suffix_txs.into_iter().map(|tx| (tx, bitcoin::Amount::ZERO)));
+                template.suffix_txs.extend(suffix_txs.into_iter().map(|tx| {
+                    let sigop_cost = suffix_tx_sigop_cost(&tx);
+                    (tx, bitcoin::Amount::ZERO, sigop_cost)
+                }));
                 Ok(())
             }
             BoolWit::False(_wit) => Ok(()),
         }
     }
+}
+
+/// Suffix txs only spend treasury outputs, which are neither P2SH nor witness
+/// programs, so only their own scripts count.
+fn suffix_tx_sigop_cost(tx: &Transaction) -> u64 {
+    tx.total_sigop_cost(|_| None) as u64
 }
 
 fn bmm_auction_winners(
