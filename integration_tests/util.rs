@@ -1046,6 +1046,17 @@ impl Enforcer {
         Args: IntoIterator<Item = Arg>,
         F: FnOnce(anyhow::Error) + Send + 'static,
     {
+        let args = self.command_args(args);
+        spawn_command_with_args(&self.data_dir, self.path.clone(), envs, args, err_handler)
+    }
+
+    /// The full argument list [`Self::spawn_command_with_args`] runs the
+    /// enforcer with, for tests that need to own the child process.
+    pub fn command_args<Arg, Args>(&self, args: Args) -> Vec<OsString>
+    where
+        Arg: AsRef<OsStr>,
+        Args: IntoIterator<Item = Arg>,
+    {
         let mut default_args = vec![
             format!("--data-dir={}", self.data_dir.display()),
             format!("--node-rpc-addr=127.0.0.1:{}", self.node_rpc_port),
@@ -1101,8 +1112,11 @@ impl Enforcer {
             default_args.push(format!("--fork={fork}"));
         }
 
-        let args = default_args.into_iter().map(OsString::from).chain(args);
-        spawn_command_with_args(&self.data_dir, self.path.clone(), envs, args, err_handler)
+        default_args
+            .into_iter()
+            .map(OsString::from)
+            .chain(args)
+            .collect()
     }
 }
 

@@ -24,6 +24,121 @@ pub async fn test_file_based_block_parser_corrupt_block(setup: PreSetup) -> anyh
     sync_from_block_files(setup, Some(50)).await
 }
 
+/// SIGINT while the enforcer syncs from the blocks dir must stop that sync,
+/// not wait for it to run to completion.
+pub async fn test_file_based_block_parser_shutdown(setup: PreSetup) -> anyhow::Result<()> {
+    const BLOCKS: usize = 5_000;
+    const MAX_SHUTDOWN: Duration = Duration::from_secs(10);
+
+    let (res_tx, _) = mpsc::unbounded::<anyhow::Result<()>>();
+    let bitcoind = new_bitcoind(
+        &setup.bin_paths,
+        BitcoindKind::Patched,
+        setup.directories.bitcoin_dir.clone(),
+        &setup.reserved_ports,
+        setup.network,
+        None,
+    )?;
+    let first_bitcoind = bitcoind.spawn_command_with_args::<String, String, _, _, _>([], [], {
+        let res_tx = res_tx.clone();
+        move |err| {
+            let _err: Result<(), _> = res_tx.unbounded_send(Err(err));
+        }
+    });
+    let bitcoind_client = bitcoind.rpc_client()?;
+    let () = wait_for_bitcoind_ready(&bitcoind_client).await?;
+
+    tracing::info!("Generating {BLOCKS} blocks");
+    let address = "bcrt1qrmxr2qc8eedpqw8wsdtg4spzkcmcs2adkrc9rh";
+    for _ in 0..BLOCKS / 1_000 {
+        let _blocks: Vec<String> = bitcoind_client
+            .request("generatetoaddress", rpc_params![1_000, address])
+            .await?;
+    }
+
+    // Flush the blocks to disk
+    let _stop_output: String = bitcoind_client.request("stop", rpc_params![]).await?;
+    drop(bitcoind_client);
+    first_bitcoind.into_inner().await?;
+
+    let _second_bitcoind = bitcoind.spawn_command_with_args::<String, String, _, _, _>([], [], {
+        move |err| {
+            let _err: Result<(), _> = res_tx.unbounded_send(Err(err));
+        }
+    });
+    let () = wait_for_bitcoind_ready(&bitcoind.rpc_client()?).await?;
+
+    let enforcer = Enforcer {
+        path: setup.bin_paths.bip300301_enforcer()?.clone(),
+        data_dir: setup.directories.enforcer_dir.clone(),
+        enable_mempool: false,
+        enable_wallet: false,
+        enable_block_template_server: false,
+        coinbase_recipient: None,
+        node_mempool_dat: None,
+        node_blocks_dir: Some(setup.directories.bitcoin_dir.join("regtest").join("blocks")),
+        node_rpc_user: bitcoind.rpc_user.clone(),
+        node_rpc_pass: bitcoind.rpc_pass.clone(),
+        node_rpc_port: bitcoind.rpc_port,
+        node_zmq_sequence_port: bitcoind.zmq_sequence_port,
+        serve_grpc_port: setup.reserved_ports.enforcer_serve_grpc.port(),
+        serve_rpc_port: setup.reserved_ports.enforcer_serve_rpc.port(),
+        wallet_electrum_rpc_port: 0,
+        wallet_electrum_http_port: 0,
+    };
+    let stdout_path = enforcer.data_dir.join("stdout.txt");
+    let mut child = tokio::process::Command::new(&enforcer.path)
+        .args(enforcer.command_args(Vec::<String>::new()))
+        .stdout(std::fs::File::create(&stdout_path)?)
+        .stderr(std::fs::File::create(enforcer.data_dir.join("stderr.txt"))?)
+        .kill_on_drop(true)
+        .spawn()?;
+    let pid = child
+        .id()
+        .ok_or_else(|| anyhow::anyhow!("enforcer has no pid"))?;
+    let stdout = || std::fs::read_to_string(&stdout_path).unwrap_or_default();
+
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !stdout().contains("Starting block sync from files") {
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!("enforcer exited before syncing from files: {status}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("enforcer never started syncing from files"))??;
+
+    tracing::info!("Sending SIGINT to the enforcer during block file sync");
+    // SAFETY: `pid` is our own unreaped child.
+    if unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let interrupted_at = std::time::Instant::now();
+    let status = tokio::time::timeout(Duration::from_secs(300), child.wait())
+        .await
+        .map_err(|_| anyhow::anyhow!("enforcer still running 300s after SIGINT"))??;
+    let shutdown = interrupted_at.elapsed();
+    tracing::info!("enforcer exited with {status} {shutdown:?} after SIGINT");
+
+    let stdout = stdout();
+    if let Some(line) = stdout
+        .lines()
+        .find(|line| line.contains("Completed block sync from files"))
+    {
+        anyhow::bail!(
+            "enforcer finished the block file sync instead of stopping it, exiting {shutdown:?} \
+             after SIGINT: {line}"
+        );
+    }
+    anyhow::ensure!(
+        shutdown < MAX_SHUTDOWN,
+        "enforcer took {shutdown:?} to exit after SIGINT"
+    );
+    Ok(())
+}
+
 fn copy_blocks_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {

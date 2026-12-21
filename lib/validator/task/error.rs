@@ -523,6 +523,9 @@ pub(in crate::validator) enum Sync {
     BatchJsonRpc { errors: Vec<String> },
     #[error(transparent)]
     #[fatal(true)]
+    BlockDirectorySyncTask(#[from] tokio::task::JoinError),
+    #[error(transparent)]
+    #[fatal(true)]
     BlockDirectoryParser(#[from] parse_block_files::BlockDirectoryParserError),
     #[error("failed to set byte offset in block file parser")]
     #[fatal(true)]
