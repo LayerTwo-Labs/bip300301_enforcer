@@ -483,14 +483,12 @@ pub enum InitWalletFromMnemonic {
     #[diagnostic(transparent)]
     #[error("wallet data mismatch (wipe your data directory and try again)")]
     DataMismatch(#[source] DataMismatch),
-    #[error("unable to derive xpriv from extended key")]
-    DeriveXpriv,
+    #[error("failed to derive wallet keys")]
+    DeriveKeys(#[from] bitcoin::bip32::Error),
     #[error("invalid wallet descriptor")]
     Descriptor(#[from] bdk_wallet::descriptor::DescriptorError),
     #[error("failed to load wallet")]
     LoadWallet(#[source] Box<bdk_wallet::LoadWithPersistError<Persistence>>),
-    #[error("mnemonic key error")]
-    MnemonicKey(#[from] bdk_wallet::keys::KeyError),
 }
 
 impl From<bdk_wallet::CreateWithPersistError<Persistence>> for InitWalletFromMnemonic {
@@ -518,10 +516,9 @@ impl ToStatus for InitWalletFromMnemonic {
         match self {
             Self::DataMismatch(source) => StatusBuilder::with_code(self, source.builder()),
             Self::CreateWallet(_)
-            | Self::DeriveXpriv
+            | Self::DeriveKeys(_)
             | Self::Descriptor(_)
-            | Self::LoadWallet(_)
-            | Self::MnemonicKey(_) => StatusBuilder::new(self),
+            | Self::LoadWallet(_) => StatusBuilder::new(self),
         }
     }
 }
